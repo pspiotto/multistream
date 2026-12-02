@@ -28,6 +28,16 @@ test('/api/hls relays only Kick playlist URLs', async () => {
   assert.equal(calls.length, 1);
 });
 
+test('&max= drops the taller variants of a master playlist', async () => {
+  const inf = h => `#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=${h * 2}x${h}\nhttps://v.test/${h}.m3u8`;
+  upstream = () => new Response(['#EXTM3U', inf(1080), inf(480), inf(160)].join('\n'));
+  const ok = 'https://abc123.us-west-2.playback.live-video.net/api/video/v1/us-west-2.1.channel.x.m3u8?token=a';
+  const body = max => get('/api/hls?u=' + enc(ok) + max).then(r => r.text());
+  assert.deepEqual((await body('&max=480')).match(/\d+\.m3u8/g), ['480.m3u8', '160.m3u8']);
+  assert.equal((await body('')).match(/\d+\.m3u8/g).length, 3);
+  assert.equal((await body('&max=100')).match(/\d+\.m3u8/g).length, 3); // nothing fits: left whole
+});
+
 test('/api/tw?v= relays only Twitch variant playlists', async () => {
   const ok = 'https://use14.playlist.ttvnw.net/v1/playlist/Cabc-DEF_123.m3u8';
   assert.equal((await get('/api/tw?v=' + enc(ok))).status, 200);

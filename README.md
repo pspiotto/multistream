@@ -38,6 +38,8 @@ Toolbar:
   column on the right, and named custom layouts that remember dragged sizes and the chat panel.
 - **Hide overlays**: stop the players showing their own title bars and controls on hover. While it is on
   you cannot click inside a player; turn it off to use a player's own controls.
+- **Quality**: a highest quality for every Twitch and Kick stream, and a lower one for the streams that
+  have neither sound nor Max while another does. Kept in this browser. YouTube picks its own quality.
 - **Saved**: named sets of streams, kept in this browser. Your favorites are here too, grouped by
   platform with the same live dots as Home: click one to put it on the canvas or take it off, without
   leaving what you are watching.
@@ -147,6 +149,8 @@ that match a file never reach the Worker; it only answers:
 
 Lookups are limited to 300 a minute per address (`ratelimits` in `wrangler.jsonc`); the variant relay
 is exempt because hls.js reads it every few seconds per stream.
+
+Both playlist endpoints take `&max=height` (for example `&max=480`), which drops the taller variants.
 
 To host your own copy, change `routes` in `wrangler.jsonc` to your domain. Nothing else is tied to the
 hostname: the page passes whatever host it is served from to Twitch and YouTube.

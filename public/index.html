@@ -146,6 +146,7 @@
   <button type="button" id="muteBtn">Mute all</button>
   <button type="button" id="layoutBtn">Layout</button>
   <button type="button" id="cleanBtn" aria-pressed="false" title="Stops the players showing their own overlays on hover. Turn it off to use a player's own controls.">Hide overlays</button>
+  <button type="button" id="qualBtn">Quality</button>
   <button type="button" id="savedBtn">Saved</button>
   <button type="button" id="shareBtn">Share</button>
   <button type="button" id="fsBtn">Fullscreen</button>
@@ -173,6 +174,19 @@
   <h3>Custom</h3>
   <ul class="list"></ul>
   <form><input placeholder="Name for the current layout" aria-label="Name for the current layout" required maxlength="40"><button>Save</button></form>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<dialog id="qualDlg" aria-labelledby="qualTitle">
+  <h2 id="qualTitle">Quality</h2>
+  <p><label>All streams, now and from here on<br><select id="quality">
+    <option value="0">Best available</option><option value="1080">1080p</option><option value="720">720p</option>
+    <option value="480">480p</option><option value="360">360p</option><option value="160">160p</option>
+  </select></label></p>
+  <p><label>Streams without sound or Max, while another has it<br><select id="bgq">
+    <option value="0">Same as above</option><option value="720">720p</option><option value="480">480p</option>
+    <option value="360">360p</option><option value="160">160p</option>
+  </select></label></p>
+  <p style="color:#889">Kept on this device. Applies to Twitch and Kick; YouTube picks its own quality.</p>
   <form method="dialog"><button>Close</button></form>
 </dialog>
 <script>
@@ -409,7 +423,7 @@ function makeTile(s) {
     const gen = el.gen, stale = () => gen !== el.gen;
     box.replaceChildren();
     note.textContent = 'Loading...';
-    el.mute = el.vol = el.setDelay = null;
+    el.mute = el.vol = el.setDelay = el.cap = null; // el.cap(height) exists only on our own <video>
     el.watch = el.wasOff = false;
     el.classList.remove('own');
     el.tag('', '');
@@ -430,7 +444,7 @@ function makeTile(s) {
       if (stale()) return;
       drop();
       el.classList.remove('own');
-      el.setDelay = null;
+      el.setDelay = el.cap = null;
       const f = frame(videoUrl(r, soundKey !== k), label(s));
       if (s.p === 'y') {
         const cmd = (func, ...args) => f.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args }), 'https://www.youtube.com');
@@ -472,9 +486,16 @@ function makeTile(s) {
     // A hiccup gets two more tries before the tile gives up on the ad-free player; playing again resets the count.
     let tries = 0, steady = 0;
     v.addEventListener('playing', () => { tries = 0; steady = Date.now(); });
+    let max = capFor(k);
+    const capped = () => src + (max ? '&max=' + max : '');
     if (Hls) {
       const h = el.hls = new Hls({
         capLevelToPlayerSize: true, // a small tile does not download source quality
+        capLevelController: capCtl(Hls), // and none goes above the Quality limit
+        // hls.js defaults suit one video on demand, not several live ones for hours: it keeps all it has
+        // played (seen 2026-12-02: buffer start never moved) and buffers ahead by size while paused.
+        // No liveMaxLatency here: the tick below does the catching up, and hls.js would undo Delay.
+        backBufferLength: 10, maxMaxBufferLength: 30,
         // Twitch's variant playlists refuse our Origin (403), so hls.js reads them through /api/tw.
         // Segments allow any origin and still load directly.
         ...(s.p === 't' && { xhrSetup(xhr, u) {
@@ -486,15 +507,19 @@ function makeTile(s) {
         if (d.details === 'manifestLoadError' || tries++ >= 2) return embed('playback failed'); // no playlist at all is not a hiccup
         d.type === 'mediaError' ? h.recoverMediaError() : h.startLoad();
       });
+      h.maxH = max;
+      el.cap = x => { h.maxH = x; }; // capCtl reads it on its next pass, within a second
       h.loadSource(src);
       h.attachMedia(v);
     } else {
-      v.src = src;
+      v.src = capped();
       v.onerror = () => {
         if (stale()) return;
         if (!v.currentTime || tries++ >= 2) return embed('playback failed');
-        v.src = src; // asks for the playlist again, which for Twitch also means a fresh token
+        v.src = capped(); // asks for the playlist again, which for Twitch also means a fresh token
       };
+      // Native HLS has no level switch: the Worker trims the playlist, at the cost of a reload per change.
+      el.cap = x => { if (x !== max) { max = x; v.src = capped(); } };
     }
     el.mute = m => { v.muted = m; };
     el.vol = x => { v.volume = x; };
@@ -560,6 +585,20 @@ function makeTile(s) {
   return el;
 }
 
+// Quality limits, as a max video height (0 = none): `quality` for every stream, `bgq` for the streams
+// that have neither sound nor Max while another one does.
+const capFor = k => {
+  const q = +store('quality') || 0, b = +store('bgq') || 0, front = k === soundKey || k === focusKey || !(soundKey || focusKey);
+  return front || !b ? q : Math.min(q || b, b);
+};
+// hls.js levels are sorted low to high: the best one that fits under height h, the lowest when none does.
+const capLevel = (levels, h) => h ? Math.max(0, levels.findLastIndex(l => l.height <= h)) : -1;
+// hls.js's player-size capping rewrites autoLevelCapping every second, so the limit (hls.maxH) goes inside it.
+const capCtl = Hls => Hls.capCtl ??= class extends Hls.DefaultConfig.capLevelController {
+  getMaxLevel(i) { const m = super.getMaxLevel(i), c = capLevel(this.hls.levels, this.hls.maxH); return c < 0 ? m : Math.min(m, c); }
+};
+const applyQuality =() => tiles.forEach((el, k) => el.cap?.(capFor(k)));
+
 // One stream has sound at a time. Players with an API are always told (the user may have changed them
 // by hand); Kick is only touched when its state changes, because that costs a reload.
 function setSound(k) {
@@ -571,6 +610,7 @@ function setSound(k) {
     el.muted = m;
     el.classList.toggle('loud', !m);
   }
+  applyQuality();
 }
 
 function render() {
@@ -579,6 +619,7 @@ function render() {
   for (const s of streams) if (!tiles.has(key(s))) tiles.set(key(s), makeTile(s));
   if (!keys.includes(focusKey)) focusKey = null;
   if (!keys.includes(soundKey)) soundKey = null;
+  applyQuality(); // Max may have moved
   for (const s of streams) tiles.get(key(s)).classList.toggle('haschat', keys.includes(key({ ...s, chat: true })));
 
   const stage = $('stage');
@@ -885,6 +926,11 @@ $('bar').onsubmit = async e => {
   document.body.classList.remove('home');
   render();
 };
+for (const id of ['quality', 'bgq']) {
+  $(id).value = store(id) || 0;
+  $(id).onchange = () => { store(id, $(id).value); applyQuality(); };
+}
+$('qualBtn').onclick = () => $('qualDlg').showModal();
 $('menuBtn').onclick = () => store('min', document.body.classList.toggle('min') ? '1' : '');
 $('chatSel').onchange = showChat;
 $('chatBtn').onclick = () => { store('nochat', document.body.classList.toggle('nochat') ? '1' : ''); render(); };
@@ -960,6 +1006,8 @@ if (location.search.startsWith('?test')) {
   eq(layout(3, 1600, 900, 0, { side: 'right', strip: .25 }).tiles, [[0, 0, 1200, 900], [1200, 0, 400, 450], [1200, 450, 400, 450]]);
   eq(layout(4, 1600, 900, -1, { cols: 4 }).tiles[3], [1200, 0, 400, 900]);
   eq(layout(2, 1600, 900, -1, { cols: 4 }).tiles[1], [800, 0, 800, 900]);
+  const LV = [{ height: 160 }, { height: 480 }, { height: 720 }, { height: 1080 }];
+  eq([0, 480, 500, 100].map(h => capLevel(LV, h)), [-1, 1, 1, 0]);
   document.title = 'tests ran';
 }
 

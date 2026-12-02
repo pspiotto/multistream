@@ -22,8 +22,13 @@ Domain facts for agents working in this repo. User-facing documentation is in RE
 - `durable()` turns a pasted YouTube video id into `y:@handle` when that video is the channel's current
   live stream. Both input boxes go through `readBox()`, which calls it.
 - Home (`#home`) is shown when no stream is open or `body.home` is set; it is built from `favs`.
+- Quality goes through `el.cap(height)` (0 = no limit), null on the embeds. hls.js switches level in place
+  (`capCtl`, inside its player-size capping); native HLS reloads the playlist with `&max=`, which the
+  Worker's `cap()` trims. `capFor(key)` decides.
 - Browser-only persistence: localStorage keys `streams`, `sizes`, `saved`, `favs`, `layouts`, `nochat`, `chatW`,
-  `min`, `clean`, `vols`.
+  `min`, `clean`, `vols`, `quality`, `bgq`.
+- Before a deploy, `git fetch` and check the checkout is not behind `origin/main`: wrangler uploads the
+  local files whatever their age (2026-12-02: a deploy from a checkout four commits behind took Home offline).
 
 ## Platform facts (each one observed, with the date)
 

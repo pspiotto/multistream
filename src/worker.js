@@ -7,7 +7,15 @@
 //   /api/tw?c=       a Twitch channel's master playlist, fetched with an ad-free playback token
 //   /api/tw?v=       one of that playlist's variant playlists, relayed for hls.js (Twitch blocks our Origin)
 const CID = 'kimne78kx3ncx6brgo4mv6wki5h1ko'; // Twitch's public web client id
-const m3u8 = res => new Response(res.body, {
+// Quality cap for players that cannot pick a level themselves (native HLS): drops the variants taller
+// than max from a master playlist. Left whole when max is unset or no variant fits under it.
+export function cap(m3u8, max) {
+  const lines = m3u8.split('\n'), tall = l => +(l.match(/^#EXT-X-STREAM-INF:.*RESOLUTION=\d+x(\d+)/)?.[1] ?? 0) > max;
+  if (!(max > 0) || !lines.some(l => /RESOLUTION=/.test(l) && !tall(l))) return m3u8;
+  return lines.filter((l, i) => !(tall(l) || tall(lines[i - 1] ?? '') || (l.startsWith('#EXT-X-MEDIA:TYPE=VIDEO') && tall(lines[i + 1] ?? '')))).join('\n');
+}
+// max is given for master playlists only
+const m3u8 = async (res, max) => new Response(res.ok && max ? cap(await res.text(), +max) : res.body, {
   status: res.status,
   headers: { 'content-type': 'application/vnd.apple.mpegurl', 'cache-control': 'no-store' },
 });
@@ -36,7 +44,7 @@ export default {
       if (!/^https:\/\/[a-z0-9]+\.[a-z0-9-]+\.playback\.live-video\.net\/api\/video\/v1\/[\w.-]+\.m3u8\?token=[\w.-]+$/.test(u)) {
         return bad('bad playlist url');
       }
-      return m3u8(await fetch(u));
+      return m3u8(await fetch(u), q.get('max'));
     }
     if (url.pathname === '/api/tw' && q.has('v')) {
       // A Twitch variant playlist. *.playlist.ttvnw.net answers 403 to any request whose Origin is
@@ -69,7 +77,7 @@ export default {
       })) u.searchParams.set(k, v);
       const res = await fetch(u); // 404 = channel offline; the client falls back to Twitch's embed
       if (!res.ok && res.status !== 404) console.warn('tw: usher answered', res.status, 'for', c);
-      return m3u8(res);
+      return m3u8(res, q.get('max'));
     }
     if (url.pathname === '/api/live') {
       // One GQL request for the whole list. A channel that does not exist comes back as not live.
@@ -78,8 +86,7 @@ export default {
       const data = (await gql(`{ ${names.map((n, i) => `u${i}: user(login: "${n}") { stream { id } }`).join(' ')} }`))?.data;
       if (!data) return bad('no answer', 502);
       return Response.json(Object.fromEntries(names.map((n, i) => [n, !!data['u' + i]?.stream])),
-        { headers: { 'cache-control': 'public, max-age=30' } });
-    }
+        { headers: { 'cache-control': 'public, max-age=30' } });    }
     if (url.pathname !== '/api/yt') return new Response('Not found', { status: 404 });
 
     // Strict allowlists: the id is the only user input that reaches the upstream URL.
