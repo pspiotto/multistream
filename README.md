@@ -34,6 +34,7 @@ Toolbar:
 - **Chat**: show or hide the chat panel on the right. Its dropdown picks which stream's chat to show; drag
   its left edge to resize it.
 - **Mute all**: silence every stream.
+- **More**: opens a menu with everything below.
 - **Layout**: grid presets (auto, or 1 to 4 columns), one big stream with the rest in a strip below or a
   column on the right, and named custom layouts that remember dragged sizes and the chat panel.
 - **Hide overlays**: stop the players showing their own title bars and controls on hover. While it is on
@@ -53,13 +54,15 @@ Each stream has its own controls (on hover, or always visible on touch screens):
 - **Sound**: make this the only stream with sound. The stream with sound gets a volume slider where the
   platform allows it (not on iPad or iPhone, where only the hardware buttons set volume). Each stream's
   volume is remembered.
+- **Max**: make this stream the big one.
+- **...**: show the controls below. They stay open until you click somewhere else.
 - **Delay** (Twitch and Kick): hold this stream back by up to 30 seconds, to line it up with another
   view of the same event.
 - An **Offline** tag means the channel is not live; the stream starts by itself when it is. An amber
   **Embed** tag means a live Twitch or Kick stream is in the platform's own player, where ads are
   possible; hover the tag for the reason, and press Reload to try the ad-free player again.
 - **Chat**: show this stream's chat as its own tile, so two chats can be open at once.
-- **Max**: make this stream the big one. **Reload**, **Remove**.
+- **Reload**, **Remove**.
 
 Drag the edge between two streams to resize them. Double-click an edge to reset.
 

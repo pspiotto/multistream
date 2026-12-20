@@ -32,6 +32,13 @@
   .dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid #556; }
   .dot.on { background: #22c55e; border-color: #22c55e; }
   .dot.off { background: #334; }
+  /* Who is live reads at a glance: live favorites come first with a green edge, offline ones fade, and the
+     platform heading carries the count. */
+  .chip.live { order: -1; }
+  .chip.live button { border-color: #22c55e99; }
+  .chip.live .dot { box-shadow: 0 0 0 3px #22c55e44; }
+  .chip.offline { opacity: .55; }
+  .favs h3[data-n]:not([data-n="0"])::after { content: ' (' attr(data-n) ' live)'; color: #22c55e; }
   #homeGo { font-size: 16px; padding: 8px 22px; background: #6d43d9; border-color: #8b5cf6; }
   #homeGo:disabled { opacity: .4; cursor: default; }
   #home .list { width: min(360px, 100%); }
@@ -82,7 +89,11 @@
   #chat iframe { flex: 1; }
   body.nochat #chat, body.nochat #divider { display: none; }
   #bar { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 3; padding: 6px 10px; flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100% - 16px); opacity: .25; transition: opacity .15s; }
-  #bar:hover, #bar:focus-within, body.none #bar { opacity: 1; }
+  #bar:hover, #bar:focus-within, #bar.more, body.none #bar { opacity: 1; }
+  /* "More" keeps the rarely used controls out of the way: a menu above the toolbar, extra buttons in a stream's pill. */
+  #more { display: none; position: absolute; bottom: calc(100% + 6px); right: 0; flex-direction: column; gap: 4px; padding: 8px; background: #0d0f1d; border: 1px solid #2a2e4a; border-radius: 16px; }
+  #bar.more #more { display: flex; }
+  .pill:not(.more) > .x { display: none !important; }
   body.min #bar > :not(#menuBtn) { display: none; }
   #url { width: 220px; }
   #msg { position: absolute; bottom: 60px; left: 50%; transform: translateX(-50%); color: #f87171; z-index: 3; }
@@ -149,6 +160,8 @@
   <button>Add</button>
   <button type="button" id="chatBtn">Chat</button>
   <button type="button" id="muteBtn">Mute all</button>
+  <button type="button" data-a="more" aria-expanded="false" aria-controls="more">More</button>
+  <span id="more">
   <button type="button" id="layoutBtn">Layout</button>
   <button type="button" id="cleanBtn" aria-pressed="false" title="Stops the players showing their own overlays on hover. Turn it off to use a player's own controls.">Hide overlays</button>
   <button type="button" id="qualBtn">Quality</button>
@@ -157,6 +170,7 @@
   <button type="button" id="castBtn" aria-pressed="false" title="Show this whole canvas on a TV (Chromecast)" hidden>Cast all</button>
   <button type="button" id="fsBtn">Fullscreen</button>
   <button type="button" id="clearBtn">Clear</button>
+  </span>
 </form>
 <div id="msg" role="alert"></div>
 </main>
@@ -423,12 +437,14 @@ function makeTile(s) {
     <div class="pill"><span class="grip" title="Drag onto another stream to swap">:: </span><span class="badge"></span>
     <button data-a="sound" title="Make this the only stream with sound">Sound</button>
     <input data-a="vol" type="range" min="0" max="1" step="0.05" aria-label="Volume">
-    <label class="delay" title="Hold this stream back by this many seconds, to line it up with another view of the same event">Delay
+    <button data-a="max">Max</button>
+    <button data-a="more" aria-expanded="false" aria-label="More controls for this stream" title="More controls">...</button>
+    <label class="delay x" title="Hold this stream back by this many seconds, to line it up with another view of the same event">Delay
       <input data-a="delay" type="number" min="0" max="30" step="1" value="0"></label>
-    <button data-a="cast" title="Play this stream on a TV (${AIRPLAY ? 'AirPlay' : 'Chromecast'})" aria-pressed="false">Cast</button>
-    <button data-a="chat" title="Show this stream's chat as its own tile">Chat</button>
-    <button data-a="fav" title="Keep this stream on the home page, on this device" aria-pressed="${favs().includes(k)}">Fav</button>
-    <button data-a="max">Max</button><button data-a="reload">Reload</button><button data-a="remove">Remove</button></div>`;
+    <button class="x" data-a="cast" title="Play this stream on a TV (${AIRPLAY ? 'AirPlay' : 'Chromecast'})" aria-pressed="false">Cast</button>
+    <button class="x" data-a="chat" title="Show this stream's chat as its own tile">Chat</button>
+    <button class="x" data-a="fav" title="Keep this stream on the home page, on this device" aria-pressed="${favs().includes(k)}">Fav</button>
+    <button class="x" data-a="reload">Reload</button><button class="x" data-a="remove">Remove</button></div>`;
   const [note, box, shield] = el.children, grip = el.querySelector('.grip'), badge = el.querySelector('.badge');
   const volIn = el.querySelector('[data-a=vol]'), delayIn = el.querySelector('[data-a=delay]');
   grip.append(label(s));
@@ -922,7 +938,10 @@ function paintDots() {
     go.firstChild.className = 'dot' + (live ? ' on' : live === false ? ' off' : '');
     go.title = live ? 'Live' : live === false ? 'Offline' : '';
     go.setAttribute('aria-label', label(s) + (live ? ', live' : live === false ? ', offline' : ''));
+    go.parentNode.classList.toggle('live', !!live);
+    go.parentNode.classList.toggle('offline', live === false);
   }
+  for (const sec of document.querySelectorAll('.favs section')) sec.firstChild.dataset.n = sec.querySelectorAll('.chip.live').length;
 }
 async function homeDots() {
   const got = await lives(favList().filter(s => !s.chat));
@@ -1012,6 +1031,16 @@ for (const id of ['quality', 'bgq']) {
 }
 $('qualBtn').onclick = () => $('qualDlg').showModal();
 $('menuBtn').onclick = () => store('min', document.body.classList.toggle('min') ? '1' : '');
+// More: its own button toggles it. Any other click closes the toolbar's menu; a stream's extra controls
+// stay open while they are being used and close on a click elsewhere.
+addEventListener('click', e => {
+  for (const b of document.querySelectorAll('[data-a=more]')) {
+    const box = b.parentNode, open = box.classList.contains('more');
+    const on = e.target === b ? !open : open && box !== $('bar') && box.contains(e.target);
+    box.classList.toggle('more', on);
+    b.setAttribute('aria-expanded', on);
+  }
+});
 $('chatSel').onchange = showChat;
 $('chatBtn').onclick = () => { store('nochat', document.body.classList.toggle('nochat') ? '1' : ''); render(); };
 $('muteBtn').onclick = () => setSound(null);

@@ -26,6 +26,8 @@ Domain facts for agents working in this repo. User-facing documentation is in RE
   the default media receiver, which fetches `/api/tw?c=<name>&cast=1` or `/api/hls` itself. "Cast all"
   uses the Presentation API to show the `?tv` copy of the page (no toolbar, no controls, `s:<index>`
   names the stream with sound, nothing written to localStorage).
+- Rarely used controls sit behind a `data-a="more"` button: `#more` in the toolbar, `.x` elements in a
+  tile's pill. One document click listener sets the `more` class on `#bar` or the `.pill`.
 - Home (`#home`) is shown when no stream is open or `body.home` is set; it is built from `favs`.
 - Quality goes through `el.cap(height)` (0 = no limit), null on the embeds. hls.js switches level in place
   (`capCtl`, inside its player-size capping); native HLS reloads the playlist with `&max=`, which the
