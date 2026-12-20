@@ -6,6 +6,8 @@
 //   /api/hls?u=      a Kick stream's master playlist, relayed so a script HLS player can read it
 //   /api/tw?c=       a Twitch channel's master playlist, fetched with an ad-free playback token
 //   /api/tw?v=       one of that playlist's variant playlists, relayed for hls.js (Twitch blocks our Origin)
+//   /api/tw?c=&cast  the master for a Chromecast: H.264 only, variants pointed back at /api/tw?v=
+// The playlists allow any origin: a Chromecast's player reads them from a page that is not ours.
 const CID = 'kimne78kx3ncx6brgo4mv6wki5h1ko'; // Twitch's public web client id
 // Quality cap for players that cannot pick a level themselves (native HLS): drops the variants taller
 // than max from a master playlist. Left whole when max is unset or no variant fits under it.
@@ -14,10 +16,10 @@ export function cap(m3u8, max) {
   if (!(max > 0) || !lines.some(l => /RESOLUTION=/.test(l) && !tall(l))) return m3u8;
   return lines.filter((l, i) => !(tall(l) || tall(lines[i - 1] ?? '') || (l.startsWith('#EXT-X-MEDIA:TYPE=VIDEO') && tall(lines[i + 1] ?? '')))).join('\n');
 }
-// max is given for master playlists only
-const m3u8 = async (res, max) => new Response(res.ok && max ? cap(await res.text(), +max) : res.body, {
+// max is given for master playlists only; edit, when given, rewrites the playlist text after that
+const m3u8 = async (res, max, edit) => new Response(res.ok && (max || edit) ? (edit || (t => t))(cap(await res.text(), +max)) : res.body, {
   status: res.status,
-  headers: { 'content-type': 'application/vnd.apple.mpegurl', 'cache-control': 'no-store' },
+  headers: { 'content-type': 'application/vnd.apple.mpegurl', 'cache-control': 'no-store', 'access-control-allow-origin': '*' },
 });
 const bad = (error, status = 400) => Response.json({ error }, { status });
 const gql = query => fetch('https://gql.twitch.tv/gql', {
@@ -72,12 +74,15 @@ export default {
       const u = new URL(`https://usher.ttvnw.net/api/channel/hls/${c}.m3u8`);
       for (const [k, v] of Object.entries({
         client_id: CID, token: tok.value, sig: tok.signature,
-        supported_codecs: 'av1,h264', allow_source: 'true', allow_audio_only: 'true',
+        supported_codecs: q.has('cast') ? 'h264' : 'av1,h264', allow_source: 'true', allow_audio_only: 'true',
         player: 'twitchweb', p: String(Math.floor(Math.random() * 1e6)),
       })) u.searchParams.set(k, v);
       const res = await fetch(u); // 404 = channel offline; the client falls back to Twitch's embed
       if (!res.ok && res.status !== 404) console.warn('tw: usher answered', res.status, 'for', c);
-      return m3u8(res, q.get('max'));
+      // A Chromecast's player sends an Origin like hls.js does, so its variants go through ?v= too.
+      // It fetches from another network, hence absolute addresses.
+      return m3u8(res, q.get('max'), q.has('cast') &&
+        (t => t.replace(/^https:\/\/\S+$/gm, v => `${url.origin}/api/tw?v=${encodeURIComponent(v)}`)));
     }
     if (url.pathname === '/api/live') {
       // One GQL request for the whole list. A channel that does not exist comes back as not live.

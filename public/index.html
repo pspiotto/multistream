@@ -51,6 +51,11 @@
   .delay { display: none; align-items: center; gap: 4px; }
   .tile.own .delay { display: inline-flex; }
   .delay input { width: 4.5em; padding-right: 2px; }
+  /* Cast needs our own <video> too, and a browser that can send it to a TV. */
+  [data-a=cast] { display: none; }
+  .tile.own.cancast [data-a=cast] { display: inline-block; }
+  /* "?tv": the page as "Cast all" shows it on a TV. Nobody can click there, so only the streams remain. */
+  body.tv #bar, body.tv .pill, body.tv .split, body.tv #chat, body.tv #divider, body.tv #msg { display: none; }
   /* Says when a tile is not on the ad-free player: amber when the channel is live anyway, grey when offline. */
   .badge { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid #b4530966; color: #fbbf24; cursor: help; }
   .badge:empty { display: none; }
@@ -149,6 +154,7 @@
   <button type="button" id="qualBtn">Quality</button>
   <button type="button" id="savedBtn">Saved</button>
   <button type="button" id="shareBtn">Share</button>
+  <button type="button" id="castBtn" aria-pressed="false" title="Show this whole canvas on a TV (Chromecast)" hidden>Cast all</button>
   <button type="button" id="fsBtn">Fullscreen</button>
   <button type="button" id="clearBtn">Clear</button>
 </form>
@@ -192,6 +198,8 @@
 <script>
 const $ = id => document.getElementById(id);
 const host = location.hostname;
+const TV = location.search.startsWith('?tv'); // this copy of the page is the one a TV shows, see castBtn
+document.body.classList.toggle('tv', TV);
 const NAMES = { t: 'Twitch', k: 'Kick', y: 'YouTube' };
 // YouTube ids: an 11-character video id, a UC... channel id, or an @handle (looked up when the tile starts).
 const VALID = { t: /^\w{2,25}$/, k: /^[\w-]{1,40}$/, y: /^([\w-]{11}|UC[\w-]{22}|@[\w.-]{3,30})$/ };
@@ -262,6 +270,31 @@ const loadHls = () => hlsLib ??= new Promise(done => {
 });
 probe.volume = .5;
 const CANVOL = probe.volume === .5; // iOS ignores volume set from a page; only the hardware buttons work
+// Sending one stream to a TV. Safari hands the <video> to AirPlay itself. Chromium browsers get a
+// Chromecast session through Google's Cast library, downloaded on the first press; the TV then fetches
+// the stream on its own, from our Worker, so the address it is given must be absolute and public.
+// YouTube tiles and the embed fallbacks are other sites' players and cannot be cast from here.
+const AIRPLAY = NATIVE_HLS && 'webkitShowPlaybackTargetPicker' in probe, CHROMECAST = !AIRPLAY && !!window.chrome;
+let castLib, castKey = null; // castKey: the stream on the Chromecast, null = none
+const loadCast = () => castLib ??= new Promise(done => {
+  window.__onGCastApiAvailable = ok => {
+    if (!ok) return done(null);
+    const ctx = cast.framework.CastContext.getInstance();
+    ctx.setOptions({ receiverApplicationId: chrome.cast.media.DEFAULT_MEDIA_RECEIVER_APP_ID, autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED });
+    ctx.addEventListener(cast.framework.CastContextEventType.SESSION_STATE_CHANGED,
+      e => { if (e.sessionState === cast.framework.SessionState.SESSION_ENDED) setCast(null); });
+    done(ctx);
+  };
+  const s = document.createElement('script');
+  s.src = 'https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1';
+  s.onerror = () => done(null);
+  setTimeout(() => done(null), 8000); // Chromium browsers without Cast never call back
+  document.head.append(s);
+});
+function setCast(k) {
+  castKey = k;
+  for (const [tk, el] of tiles) el.onCast?.(tk === k);
+}
 // shortcut: Kick's unofficial channel API, breaks if they change or lock it; any failure falls back to the embed
 // { live, url }: live is null when the lookup itself failed, url is the HLS playlist of a live channel.
 const kick = id => fetch(`https://kick.com/api/v2/channels/${id}`).then(r => r.ok ? r.json() : r.status === 404 ? {} : null)
@@ -343,7 +376,7 @@ let streams = [], focusKey = null, soundKey = null; // soundKey: the one stream 
 const tiles = new Map(); // key -> element; tiles are positioned, never re-parented, so iframes do not reload
 const splits = []; // pooled edge handles; reused so the one being dragged survives a render
 const EDGE = matchMedia('(pointer: coarse)').matches ? 20 : 8; // px thickness of a draggable edge
-const store = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch { return null; } };
+const store = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : TV || localStorage.setItem(k, v); } catch { return null; } };
 const sizes = { c: [], r: [], strip: 0, cols: 0, side: 'bottom' }; // the layout() settings in use
 try { Object.assign(sizes, JSON.parse(store('sizes'))); } catch {}
 const saveSizes = () => store('sizes', JSON.stringify(sizes));
@@ -392,6 +425,7 @@ function makeTile(s) {
     <input data-a="vol" type="range" min="0" max="1" step="0.05" aria-label="Volume">
     <label class="delay" title="Hold this stream back by this many seconds, to line it up with another view of the same event">Delay
       <input data-a="delay" type="number" min="0" max="30" step="1" value="0"></label>
+    <button data-a="cast" title="Play this stream on a TV (${AIRPLAY ? 'AirPlay' : 'Chromecast'})" aria-pressed="false">Cast</button>
     <button data-a="chat" title="Show this stream's chat as its own tile">Chat</button>
     <button data-a="fav" title="Keep this stream on the home page, on this device" aria-pressed="${favs().includes(k)}">Fav</button>
     <button data-a="max">Max</button><button data-a="reload">Reload</button><button data-a="remove">Remove</button></div>`;
@@ -414,7 +448,12 @@ function makeTile(s) {
   };
   // el.gen changes whenever the tile is stopped or restarted, so a start() still waiting on a lookup
   // can tell it has been overtaken and must not build a player.
-  el.stop = () => { el.gen = (el.gen || 0) + 1; drop(); };
+  // A tile that is stopped (reloaded, removed) also ends its Chromecast session.
+  el.stop = () => {
+    el.gen = (el.gen || 0) + 1;
+    drop();
+    if (castKey === k) castLib?.then(ctx => ctx?.endCurrentSession(true));
+  };
 
   // (Re)builds the player. el.mute(bool) is how setSound reaches it; el.cheap marks mutes that do not reload.
   // el.watch marks tiles the poll below should look at, to start them when their channel goes live.
@@ -423,7 +462,7 @@ function makeTile(s) {
     const gen = el.gen, stale = () => gen !== el.gen;
     box.replaceChildren();
     note.textContent = 'Loading...';
-    el.mute = el.vol = el.setDelay = el.cap = null; // el.cap(height) exists only on our own <video>
+    el.mute = el.vol = el.setDelay = el.cap = el.cast = el.onCast = null; // el.cap(height) exists only on our own <video>
     el.watch = el.wasOff = false;
     el.classList.remove('own');
     el.tag('', '');
@@ -444,7 +483,8 @@ function makeTile(s) {
       if (stale()) return;
       drop();
       el.classList.remove('own');
-      el.setDelay = el.cap = null;
+      el.setDelay = el.cap = el.cast = null;
+      el.onCast?.(false);
       const f = frame(videoUrl(r, soundKey !== k), label(s));
       if (s.p === 'y') {
         const cmd = (func, ...args) => f.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args }), 'https://www.youtube.com');
@@ -481,8 +521,9 @@ function makeTile(s) {
     if (stale()) return;
     if (!NATIVE_HLS && !Hls) return embed('this browser cannot play the stream directly');
     const v = document.createElement('video');
-    Object.assign(v, { autoplay: true, playsInline: true, controls: true, muted: soundKey !== k, volume: +volIn.value, title: label(s) });
+    Object.assign(v, { autoplay: true, playsInline: true, controls: !TV, muted: soundKey !== k, volume: +volIn.value, title: label(s) });
     box.replaceChildren(v);
+    if (TV) v.play().catch(() => { v.muted = true; }); // sound refused without a click: silent beats frozen
     // A hiccup gets two more tries before the tile gives up on the ad-free player; playing again resets the count.
     let tries = 0, steady = 0;
     v.addEventListener('playing', () => { tries = 0; steady = Date.now(); });
@@ -525,6 +566,40 @@ function makeTile(s) {
     el.vol = x => { v.volume = x; };
     el.classList.add('own');
     el.classList.toggle('novol', !CANVOL);
+    el.classList.toggle('cancast', AIRPLAY || CHROMECAST);
+
+    // Cast. AirPlay moves this <video> to the TV. A Chromecast plays its own copy, so the one here
+    // pauses meanwhile; pressing Cast again, or stopping from the browser's Cast menu, brings it back.
+    const castBtn = el.querySelector('[data-a=cast]');
+    let casting = false;
+    castBtn.setAttribute('aria-pressed', false);
+    el.onCast = on => {
+      if (on === casting || stale()) return;
+      casting = on;
+      castBtn.setAttribute('aria-pressed', on);
+      on ? v.pause() : v.play().catch(() => {});
+    };
+    el.cast = async () => {
+      if (AIRPLAY) return v.webkitShowPlaybackTargetPicker();
+      const ctx = await loadCast(), C = window.chrome?.cast;
+      if (stale()) return;
+      if (!ctx) return void ($('msg').textContent = 'Casting is not available in this browser.');
+      if (castKey === k) return ctx.endCurrentSession(true);
+      try {
+        if (!ctx.getCurrentSession()) await ctx.requestSession();
+        if (stale()) return;
+        const info = new C.media.MediaInfo(location.origin + src + (s.p === 't' ? '&cast=1' : ''), 'application/x-mpegURL');
+        info.streamType = C.media.StreamType.LIVE;
+        info.metadata = new C.media.GenericMediaMetadata();
+        info.metadata.title = label(s);
+        await ctx.getCurrentSession().loadMedia(new C.media.LoadRequest(info));
+        setCast(k);
+      } catch (e) {
+        if (e === 'cancel') return; // the device picker was dismissed
+        $('msg').textContent = 'The TV could not play this stream.';
+        if (!castKey) ctx.endCurrentSession(true);
+      }
+    };
 
     // Staying live. `base` is how far behind the newest video this player chose to sit once it had
     // played 20 s without stalling. Stalls and pauses push it further back; 20 s beyond base (plus the
@@ -556,6 +631,7 @@ function makeTile(s) {
   el.onclick = e => {
     const a = e.target.dataset.a;
     if (a === 'sound') setSound(soundKey === k ? null : k);
+    if (a === 'cast') { $('msg').textContent = ''; el.cast?.(); }
     if (a === 'chat') {
       const c = { ...s, chat: true }, had = streams.some(x => key(x) === key(c));
       streams = had ? streams.filter(x => key(x) !== key(c)) : [...streams, c];
@@ -676,9 +752,13 @@ function load(hash) {
   let lay;
   try { hash = decodeURIComponent(hash); } catch {} // a stray % in a hand-typed address: read it as it stands
   streams = hash.split(',').map(x => (lay = readLay(x) ?? lay, parse(x))).filter(s => s && !seen.has(key(s)) && seen.add(key(s)));
+  // On the TV copy an "s:1" item names the stream with sound, since no one can click it there.
+  const snd = TV && hash.match(/(?:^|,)s:(\d{1,2})(?:,|$)/);
+  if (snd) soundKey = streams[+snd[1]] ? key(streams[+snd[1]]) : null;
   if (lay) {
     const { focus, ...p } = lay;
-    Object.assign(sizes, { c: [], r: [], strip: 0 }, p);
+    // The TV copy runs in the same browser, so it keeps the dragged sizes it finds in localStorage.
+    Object.assign(sizes, TV ? {} : { c: [], r: [], strip: 0 }, p);
     focusKey = streams[focus] ? key(streams[focus]) : null;
     saveSizes();
   }
@@ -939,6 +1019,26 @@ $('muteBtn').onclick = () => setSound(null);
 $('shareBtn').onclick = () => navigator.clipboard.writeText(streams.length ? `${location.href.split('#')[0]}#${streams.map(key).join(',')},${layItem()}` : location.href).then(
   () => { $('shareBtn').textContent = 'Copied'; setTimeout(() => $('shareBtn').textContent = 'Share', 1500); },
   () => { $('msg').textContent = 'Copy the address bar; clipboard access was refused.'; });
+// Cast all: Chrome opens the "?tv" copy of this page in a hidden tab and mirrors that to the Chromecast,
+// so the TV gets the whole canvas at its own size. The copy is a snapshot: changes made here afterwards
+// reach the TV by casting again. Sound moves to the TV; this page goes silent to avoid an echo.
+let castAll = null;
+$('castBtn').hidden = !(window.PresentationRequest && window.chrome) || TV;
+$('castBtn').onclick = async () => {
+  $('msg').textContent = '';
+  if (castAll) return castAll.terminate();
+  if (!streams.length) return;
+  const snd = streams.map(key).indexOf(soundKey);
+  const url = `${location.origin}/?tv#${streams.map(key).join(',')},${layItem()}${snd >= 0 ? ',s:' + snd : ''}`;
+  try {
+    const c = castAll = await new PresentationRequest([url]).start();
+    $('castBtn').setAttribute('aria-pressed', true);
+    setSound(null);
+    c.onterminate = c.onclose = () => { if (castAll === c) castAll = null; $('castBtn').setAttribute('aria-pressed', !!castAll); };
+  } catch (e) {
+    if (e.name !== 'NotAllowedError' && e.name !== 'AbortError') $('msg').textContent = 'No screen to cast to was found.'; // those two: picker dismissed
+  }
+};
 $('fsBtn').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
 $('clearBtn').onclick = () => { if (confirm('Remove all streams?')) { streams = []; render(); } };
 

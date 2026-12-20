@@ -66,6 +66,17 @@ test('/api/tw?c= rejects bad names, mints an embed token, relays usher', async (
   assert.equal((await get('/api/tw?c=monstercat')).status, 502);
 });
 
+test('/api/tw?c=&cast asks for H.264 and points the variants back at the relay', async () => {
+  const variant = 'https://use14.playlist.ttvnw.net/v1/playlist/Cabc.m3u8';
+  upstream = u => u.includes('gql') ? Response.json({ data: { streamPlaybackAccessToken: { value: 'v', signature: 's' } } })
+    : new Response(`#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n${variant}\n`);
+  const res = await get('/api/tw?c=monstercat&cast=1');
+  assert.equal(new URL(calls[1]).searchParams.get('supported_codecs'), 'h264');
+  assert.equal(res.headers.get('access-control-allow-origin'), '*');
+  assert.equal(await res.text(), `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttps://x.test/api/tw?v=${enc(variant)}\n`);
+  assert.equal(await (await get('/api/tw?c=monstercat')).text(), `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n${variant}\n`);
+});
+
 test('/api/live answers per channel from one request', async () => {
   for (const t of ['', 'a"b', 'ok,b ad', Array(51).fill('name').join(',')]) assert.equal((await get('/api/live?t=' + enc(t))).status, 400, t);
   upstream = () => Response.json({ data: { u0: { stream: { id: '1' } }, u1: { stream: null }, u2: null } });

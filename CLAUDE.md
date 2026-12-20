@@ -21,6 +21,11 @@ Domain facts for agents working in this repo. User-facing documentation is in RE
   Kick restart only after being seen offline (`el.wasOff`), so a live tile on the embed fallback does not loop.
 - `durable()` turns a pasted YouTube video id into `y:@handle` when that video is the channel's current
   live stream. Both input boxes go through `readBox()`, which calls it.
+- Casting comes in two kinds. A tile's Cast button (`el.cast`, own `<video>` tiles only) sends that one
+  stream: AirPlay where the browser has it, else a Chromecast session through Google's Cast library with
+  the default media receiver, which fetches `/api/tw?c=<name>&cast=1` or `/api/hls` itself. "Cast all"
+  uses the Presentation API to show the `?tv` copy of the page (no toolbar, no controls, `s:<index>`
+  names the stream with sound, nothing written to localStorage).
 - Home (`#home`) is shown when no stream is open or `body.home` is set; it is built from `favs`.
 - Quality goes through `el.cap(height)` (0 = no limit), null on the embeds. hls.js switches level in place
   (`capCtl`, inside its player-size capping); native HLS reloads the playlist with `&max=`, which the
@@ -85,6 +90,10 @@ Domain facts for agents working in this repo. User-facing documentation is in RE
 - Headless Chrome reports native HLS but fails to play it (`MediaError` code 4 on `/api/tw?c=`, 2026-11-20),
   so headless runs need `?hlsjs`. The native path can only be checked in a real browser.
 - `?hlsjs` forces the hls.js path for Kick in a browser with native HLS.
+- Casting has never been run against a real Chromecast or Apple TV (written 2026-12-10). Checked with
+  curl only: the `&cast=1` master lists H.264 variants pointed at `/api/tw?v=`, and a relayed variant and
+  its segments answer 200 to `Origin: https://www.gstatic.com`. A TV cannot reach `localhost`, so casting
+  can only be tried on the deployed site. `/?tv#t:relaxbeats,l:0,s:0` shows the TV view in any browser.
 - Not covered by any automated check: real pointer or touch drags, iPad behaviour, Firefox desktop, a live
   Kick stream, and the native-HLS path of catch-up and Delay.
 - For test streams use music or 24/7 channels (`t:monstercat`, `y:@lofigirl`). Do not pick a gaming

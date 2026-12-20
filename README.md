@@ -98,6 +98,16 @@ grid (`l:0` is auto), `l:r1` and `l:b1` are the second stream big with the rest 
   reads the master playlist through `/api/hls`. If any step fails, or the channel is offline, the tile
   falls back to Kick's embed. Twitch works the same way, with `/api/tw` in place of the channel API.
 
+## Casting to a TV
+
+- **One stream**: the Cast button on a Twitch or Kick tile. Safari and iPad/iPhone browsers use AirPlay;
+  Chrome and Edge use a Chromecast, which then plays the stream itself at full quality while the tile
+  here pauses. Press Cast again to bring it back. YouTube tiles cannot be cast from this page.
+- **The whole canvas**: "Cast all" in the toolbar (Chrome and Edge). The TV shows the same streams in the
+  same layout with no controls, and the sound moves to the TV. It is a snapshot: after adding or moving
+  streams, press Cast all twice to send the new arrangement. This is the browser mirroring a hidden tab,
+  so quality is that of tab casting. Chrome's own menu > Cast > Cast tab does the same for any browser tab.
+
 ## Known limits
 
 - Live status is checked once a minute while the tab is visible, so a stream can start up to a minute
@@ -145,6 +155,7 @@ that match a file never reach the Worker; it only answers:
 | `/api/live?t=a,b` | `{ a: true, b: false }`: which of up to 50 Twitch channels are live. |
 | `/api/hls?u=url` | Relays a Kick master playlist. Only Kick's stream playlist URLs are accepted. |
 | `/api/tw?c=name` | Mints an anonymous ad-free Twitch playback token and relays the master playlist it unlocks. |
+| `/api/tw?c=name&cast=1` | The same playlist for a Chromecast: H.264 only, variants routed through `/api/tw?v=`. |
 | `/api/tw?v=url` | Relays one Twitch variant playlist for hls.js, which Twitch refuses to serve to other sites. |
 
 Lookups are limited to 300 a minute per address (`ratelimits` in `wrangler.jsonc`); the variant relay
