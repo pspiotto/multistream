@@ -44,6 +44,9 @@ Toolbar:
 - **Saved**: named sets of streams, kept in this browser. Your favorites are here too, grouped by
   platform with the same live dots as Home: click one to put it on the canvas or take it off, without
   leaving what you are watching.
+- **Sync**: keep favorites, saved canvases and custom layouts the same on all your devices, without an
+  account. Turn it on, copy the link, open the link once on each other device. That device's own entries
+  are added to the shared ones. Anyone who has the link can change the list, so keep it to yourself.
 - **Share**: copy the address. The address holds the whole canvas, so a bookmark is also a saved canvas.
   The copied link also carries the layout (grid columns, or which stream is the big one).
 - **Fullscreen**, **Clear**.

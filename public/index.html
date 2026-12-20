@@ -166,6 +166,7 @@
   <button type="button" id="cleanBtn" aria-pressed="false" title="Stops the players showing their own overlays on hover. Turn it off to use a player's own controls.">Hide overlays</button>
   <button type="button" id="qualBtn">Quality</button>
   <button type="button" id="savedBtn">Saved</button>
+  <button type="button" id="syncBtn" title="Keep favorites, saved canvases and layouts the same on all your devices">Sync</button>
   <button type="button" id="shareBtn">Share</button>
   <button type="button" id="castBtn" aria-pressed="false" title="Show this whole canvas on a TV (Chromecast)" hidden>Cast all</button>
   <button type="button" id="fsBtn">Fullscreen</button>
@@ -194,6 +195,15 @@
   <h3>Custom</h3>
   <ul class="list"></ul>
   <form><input placeholder="Name for the current layout" aria-label="Name for the current layout" required maxlength="40"><button>Save</button></form>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<dialog id="syncDlg" aria-labelledby="syncTitle">
+  <h2 id="syncTitle">Sync</h2>
+  <p id="syncState"></p>
+  <p><button type="button" id="syncOn">Turn on sync</button>
+    <button type="button" id="syncCopy">Copy link for another device</button>
+    <button type="button" id="syncOff">Stop syncing on this device</button></p>
+  <form id="syncForm"><input placeholder="Or paste a sync link from another device" aria-label="Sync link or code from another device" required autocomplete="off" autocapitalize="off"><button>Join</button></form>
   <form method="dialog"><button>Close</button></form>
 </dialog>
 <dialog id="qualDlg" aria-labelledby="qualTitle">
@@ -390,7 +400,49 @@ let streams = [], focusKey = null, soundKey = null; // soundKey: the one stream 
 const tiles = new Map(); // key -> element; tiles are positioned, never re-parented, so iframes do not reload
 const splits = []; // pooled edge handles; reused so the one being dragged survives a render
 const EDGE = matchMedia('(pointer: coarse)').matches ? 20 : 8; // px thickness of a draggable edge
-const store = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : TV || localStorage.setItem(k, v); } catch { return null; } };
+const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); if (!TV) { localStorage.setItem(k, v); syncMark(k); } } catch { return null; } };
+// Sync: favorites, saved canvases and custom layouts live under a random code in the Worker (/api/sync),
+// shared by every device that has the code. The whole set travels as one blob stamped with a time `t`.
+// shortcut: last write wins after the first join, so two devices edited in the same minute keep only the
+// later edit; upgrade to a per-item merge if that ever bites.
+const SYNCED = ['favs', 'saved', 'layouts'], SYNC_CODE = /\b[a-f0-9]{32}\b/;
+let syncTimer, syncBusy = false;
+function syncMark(k) { // a synced key changed here: send it soon; "dirty" survives a failed send or a closed tab
+  if (syncBusy || !SYNCED.includes(k) || !localStorage.getItem('sync')) return;
+  localStorage.setItem('syncDirty', '1');
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncPush, 1500);
+}
+async function syncPush() {
+  const t = Date.now(), r = await fetch('/api/sync?id=' + store('sync'), { method: 'PUT', body: JSON.stringify({ t, ...Object.fromEntries(SYNCED.map(k => [k, store(k)])) }) }).catch(() => null);
+  if (r?.ok) { store('syncT', t); localStorage.removeItem('syncDirty'); }
+}
+// join: this device just got the code, so its own entries are added to the shared ones instead of replaced.
+async function syncPull(join) {
+  if (!store('sync') || TV) return;
+  if (store('syncDirty')) return syncPush(); // changes made here have not reached the server yet: they go first
+  const r = await fetch('/api/sync?id=' + store('sync')).catch(() => null);
+  if (r?.status === 404) return syncPush(); // nothing stored under this code yet
+  const j = r?.ok ? await r.json().catch(() => null) : null;
+  if (!j || String(j.t) === store('syncT')) return;
+  const js = s => { try { return JSON.parse(s); } catch { return null; } };
+  syncBusy = true;
+  for (const k of SYNCED) {
+    let v = j[k];
+    if (join) { const a = js(v), b = js(store(k)); v = JSON.stringify(k === 'favs' ? [...new Set([...(a || []), ...(b || [])])] : { ...b, ...a }); }
+    typeof v === 'string' ? localStorage.setItem(k, v) : localStorage.removeItem(k);
+  }
+  syncBusy = false;
+  store('syncT', j.t);
+  if (join) await syncPush();
+  if (!$('home').hidden) drawHome();
+  for (const [k, el] of tiles) el.querySelector('[data-a=fav]').setAttribute('aria-pressed', favs().includes(k));
+}
+function syncJoin(code) {
+  store('sync', code);
+  for (const k of ['syncT', 'syncDirty']) localStorage.removeItem(k);
+  return syncPull(true);
+}
 const sizes = { c: [], r: [], strip: 0, cols: 0, side: 'bottom' }; // the layout() settings in use
 try { Object.assign(sizes, JSON.parse(store('sizes'))); } catch {}
 const saveSizes = () => store('sizes', JSON.stringify(sizes));
@@ -783,22 +835,29 @@ function load(hash) {
 
 // A named list kept in this browser only: wires a dialog's list and its save form to localStorage key k.
 // snapshot() is what gets saved under the typed name; open(value) applies a saved entry. Returns the redraw.
-function saver(k, dlg, snapshot, open) {
-  const bag = () => { try { return JSON.parse(store(k)) || {}; } catch { return {}; } };
-  const list = dlg.querySelector('.list'), form = dlg.querySelector('form'), input = form.querySelector('input');
-  const draw = () => {
-    const all = bag();
-    list.replaceChildren(...Object.keys(all).map(name => {
-      const li = document.createElement('li'), go = document.createElement('button'), del = document.createElement('button');
-      go.textContent = name;
-      go.onclick = () => { open(all[name]); dlg.close(); };
-      del.textContent = 'Delete';
-      del.setAttribute('aria-label', 'Delete ' + name);
-      del.onclick = () => { const a = bag(); delete a[name]; store(k, JSON.stringify(a)); draw(); };
-      li.append(go, del);
-      return li;
-    }));
+const bagOf = k => { try { return JSON.parse(store(k)) || {}; } catch { return {}; } };
+// One saved canvas or layout as a list row: open, rename, delete. The dialogs and Home share it.
+function savedRow(k, name, open, redraw) {
+  const li = document.createElement('li');
+  const [go, ren, del] = [name, 'Rename', 'Delete'].map(t => Object.assign(document.createElement('button'), { type: 'button', textContent: t }));
+  go.onclick = () => open(bagOf(k)[name]);
+  ren.setAttribute('aria-label', 'Rename ' + name);
+  ren.onclick = () => {
+    const to = prompt('New name', name)?.trim().slice(0, 40);
+    if (!to || to === name) return;
+    // Keeps its place in the list; an entry that already has the new name is replaced.
+    store(k, JSON.stringify(Object.fromEntries(Object.entries(bagOf(k)).filter(([n]) => n !== to).map(([n, v]) => [n === name ? to : n, v]))));
+    redraw();
   };
+  del.setAttribute('aria-label', 'Delete ' + name);
+  del.onclick = () => { const a = bagOf(k); delete a[name]; store(k, JSON.stringify(a)); redraw(); };
+  li.append(go, ren, del);
+  return li;
+}
+function saver(k, dlg, snapshot, open) {
+  const bag = () => bagOf(k);
+  const list = dlg.querySelector('.list'), form = dlg.querySelector('form'), input = form.querySelector('input');
+  const draw = () => list.replaceChildren(...Object.keys(bag()).map(name => savedRow(k, name, v => { open(v); dlg.close(); }, draw)));
   form.onsubmit = e => {
     e.preventDefault();
     store(k, JSON.stringify({ ...bag(), [input.value.trim()]: snapshot() }));
@@ -914,15 +973,11 @@ function drawHome() {
   homeLay = null;
   paintHome();
   homeDots();
-  let all = {};
-  try { all = JSON.parse(store('saved')) || {}; } catch {}
-  $('homeSaved').replaceChildren(...Object.keys(all).map(name => {
-    const li = document.createElement('li'), go = document.createElement('button');
-    go.textContent = name;
-    go.onclick = () => { document.body.classList.remove('home'); load(all[name]); };
-    li.append(go);
-    return li;
-  }));
+  drawHomeSaved();
+}
+function drawHomeSaved() {
+  $('homeSaved').replaceChildren(...Object.keys(bagOf('saved')).map(name =>
+    savedRow('saved', name, v => { document.body.classList.remove('home'); load(v); }, drawHomeSaved)));
 }
 function paintHome() {
   const f = favs();
@@ -1030,6 +1085,37 @@ for (const id of ['quality', 'bgq']) {
   $(id).onchange = () => { store(id, $(id).value); applyQuality(); };
 }
 $('qualBtn').onclick = () => $('qualDlg').showModal();
+function drawSync() {
+  const on = !!store('sync');
+  $('syncState').textContent = on
+    ? 'On. Favorites, saved canvases and layouts are shared with every device that opened your sync link. Anyone who has the link can change them, so keep it to yourself.'
+    : 'Off. Favorites, saved canvases and layouts are kept on this device only.';
+  $('syncOn').hidden = on;
+  $('syncCopy').hidden = $('syncOff').hidden = !on;
+}
+$('syncBtn').onclick = () => { drawSync(); $('syncDlg').showModal(); };
+$('syncOn').onclick = () => {
+  store('sync', [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''));
+  syncPush();
+  drawSync();
+};
+$('syncCopy').onclick = () => {
+  const link = `${location.origin}/?sync=${store('sync')}`;
+  navigator.clipboard.writeText(link).then(
+    () => { $('syncCopy').textContent = 'Copied'; setTimeout(() => $('syncCopy').textContent = 'Copy link for another device', 1500); },
+    () => prompt('Copy this link and open it on the other device', link));
+};
+$('syncOff').onclick = () => { for (const k of ['sync', 'syncT', 'syncDirty']) localStorage.removeItem(k); drawSync(); };
+$('syncForm').onsubmit = e => {
+  e.preventDefault();
+  const input = e.target.firstChild, code = input.value.match(SYNC_CODE)?.[0];
+  input.setCustomValidity(code ? '' : 'That is not a sync link or code.');
+  if (!code) return input.reportValidity();
+  input.value = '';
+  syncJoin(code).then(drawSync);
+  drawSync();
+};
+$('syncForm').firstChild.oninput = e => e.target.setCustomValidity('');
 $('menuBtn').onclick = () => store('min', document.body.classList.toggle('min') ? '1' : '');
 // More: its own button toggles it. Any other click closes the toolbar's menu; a stream's extra controls
 // stay open while they are being used and close on a click elsewhere.
@@ -1142,6 +1228,11 @@ if (location.search.startsWith('?test')) {
 
 if (store('nochat')) document.body.classList.add('nochat');
 if (store('min')) document.body.classList.add('min');
+// A sync link ("?sync=<code>") joins this device once and then leaves the address; after that every load,
+// and every return to the tab, fetches what the other devices changed.
+const syncLink = new URLSearchParams(location.search).get('sync')?.match(SYNC_CODE)?.[0];
+if (syncLink && !TV) { history.replaceState(null, '', location.pathname + location.hash); syncJoin(syncLink); } else syncPull();
+document.addEventListener('visibilitychange', () => document.hidden || syncPull());
 setClean(!!store('clean'));
 $('chat').style.width = store('chatW') || '';
 load(location.hash.slice(1) || store('streams') || '');

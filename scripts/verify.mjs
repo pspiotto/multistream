@@ -52,5 +52,6 @@ await check('/api/tw?c=', async () => {
   if (r.ok) need((await r.text()).startsWith('#EXTM3U'), 'not a playlist');
 });
 await check('/api/tw?v= refuses other hosts', async () => need((await get('/api/tw?v=https://example.com/x.m3u8')).status === 400, 'not refused'));
+await check('/api/sync has its storage', async () => need((await get('/api/sync?id=' + '0'.repeat(32))).status === 404, 'an unused code did not answer 404'));
 await check('/api/hls refuses other hosts', async () => need((await get('/api/hls?u=https://example.com/x.m3u8')).status === 400, 'not refused'));
 process.exit(failed ? 1 : 0);

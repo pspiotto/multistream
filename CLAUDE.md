@@ -5,7 +5,7 @@ Domain facts for agents working in this repo. User-facing documentation is in RE
 ## Shape
 
 - The whole app is `public/index.html`: vanilla JS, no build, no framework, no bundler. Keep it that way.
-- `src/worker.js` is a Cloudflare Worker with four endpoints, `/api/yt`, `/api/live`, `/api/hls` and `/api/tw`.
+- `src/worker.js` is a Cloudflare Worker with five endpoints, `/api/yt`, `/api/live`, `/api/hls`, `/api/tw` and `/api/sync`.
   Static assets are served before the Worker runs, so it never sees requests for files in `public/`.
 - State is the URL hash (`#t:name,k:name,y:@handle,tc:name`). `parse()` is the single place user input is
   validated before it reaches an iframe `src` or a fetch; route new input forms through it.
@@ -33,7 +33,10 @@ Domain facts for agents working in this repo. User-facing documentation is in RE
   (`capCtl`, inside its player-size capping); native HLS reloads the playlist with `&max=`, which the
   Worker's `cap()` trims. `capFor(key)` decides.
 - Browser-only persistence: localStorage keys `streams`, `sizes`, `saved`, `favs`, `layouts`, `nochat`, `chatW`,
-  `min`, `clean`, `vols`, `quality`, `bgq`.
+  `min`, `clean`, `vols`, `quality`, `bgq`, and for Sync `sync` (the code), `syncT`, `syncDirty`.
+- Sync: `favs`, `saved` and `layouts` travel as one blob to `/api/sync?id=<32 hex>` (KV binding `SYNC`).
+  `store()` calls `syncMark()`, which pushes 1.5 s later; `syncPull()` runs on load and when the tab comes
+  back. Last write wins, except the first join (`?sync=<code>` or the dialog), which merges.
 - Before a deploy, `git fetch` and check the checkout is not behind `origin/main`: wrangler uploads the
   local files whatever their age (2026-12-02: a deploy from a checkout four commits behind took Home offline).
 

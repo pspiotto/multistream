@@ -133,6 +133,20 @@ test('rate limit covers lookups and spares the variant relay', async () => {
   assert.equal(calls.length, 1);
 });
 
+test('/api/sync stores one JSON object per valid code', async () => {
+  const kv = new Map(), env = { SYNC: { get: async k => kv.get(k) ?? null, put: async (k, v) => void kv.set(k, v) } };
+  const id = 'a'.repeat(32), put = (i, body) => worker.fetch(new Request('https://x.test/api/sync?id=' + i, { method: 'PUT', body }), env);
+  assert.equal((await get('/api/sync?id=short', env)).status, 400);
+  assert.equal((await get('/api/sync?id=' + id)).status, 400); // no storage bound
+  assert.equal((await get('/api/sync?id=' + id, env)).status, 404);
+  assert.equal((await put(id, 'not json')).status, 400);
+  assert.equal((await put(id, '[1]')).status, 400);
+  assert.equal((await put(id, JSON.stringify({ favs: 'x'.repeat(20000) }))).status, 400);
+  assert.equal((await put('../' + id, '{}')).status, 400);
+  assert.equal((await put(id, '{"t":1,"favs":"[\\"t:monstercat\\"]"}')).status, 200);
+  assert.deepEqual(await (await get('/api/sync?id=' + id, env)).json(), { t: 1, favs: '["t:monstercat"]' });
+});
+
 test('anything else is 404', async () => {
   assert.equal((await get('/api/nope')).status, 404);
 });

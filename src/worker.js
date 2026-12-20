@@ -7,6 +7,7 @@
 //   /api/tw?c=       a Twitch channel's master playlist, fetched with an ad-free playback token
 //   /api/tw?v=       one of that playlist's variant playlists, relayed for hls.js (Twitch blocks our Origin)
 //   /api/tw?c=&cast  the master for a Chromecast: H.264 only, variants pointed back at /api/tw?v=
+//   /api/sync?id=    GET or PUT the favorites blob kept under a 32-hex sync code (KV binding SYNC)
 // The playlists allow any origin: a Chromecast's player reads them from a page that is not ours.
 const CID = 'kimne78kx3ncx6brgo4mv6wki5h1ko'; // Twitch's public web client id
 // Quality cap for players that cannot pick a level themselves (native HLS): drops the variants taller
@@ -36,6 +37,22 @@ export default {
     if (env?.RL && !q.has('v')) {
       const { success } = await env.RL.limit({ key: request.headers.get('cf-connecting-ip') ?? 'anon' });
       if (!success) return bad('slow down', 429);
+    }
+    if (url.pathname === '/api/sync') {
+      // One JSON blob per sync code. The code is the only key: whoever has it can read and replace the
+      // blob, so the page makes it 128 random bits. Unused blobs expire a year after their last write.
+      const id = q.get('id') ?? '';
+      if (!/^[a-f0-9]{32}$/.test(id) || !env?.SYNC) return bad('bad code');
+      if (request.method === 'PUT') {
+        const body = await request.text();
+        let j = null;
+        try { j = JSON.parse(body); } catch {}
+        if (body.length > 20000 || !j || typeof j !== 'object' || Array.isArray(j)) return bad('bad data');
+        await env.SYNC.put(id, body, { expirationTtl: 31536000 });
+        return Response.json({ ok: true });
+      }
+      const v = await env.SYNC.get(id);
+      return v === null ? bad('not found', 404) : new Response(v, { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
     }
     if (url.pathname === '/api/hls') {
       // Kick's master playlist only allows cross-origin reads from kick.com, which blocks hls.js in
