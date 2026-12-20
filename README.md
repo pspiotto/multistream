@@ -30,7 +30,8 @@ recording, or to one of several streams a channel runs at once, stays that exact
 
 Toolbar:
 
-- The `::` grip: drag the toolbar anywhere. Double-click the grip to put it back at the bottom.
+- Drag the toolbar anywhere, by its `::` grip or by any of its buttons (collapsed, by the Menu button).
+  Double-click the grip to put it back at the bottom.
 - **Menu**: collapse the toolbar. On touch screens this also hides every stream's controls.
 - **Chat**: show or hide the chat panel on the right. Its dropdown picks which stream's chat to show; drag
   its left edge to resize it.

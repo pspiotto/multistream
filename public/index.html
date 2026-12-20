@@ -94,6 +94,7 @@
   /* "More" keeps the rarely used controls out of the way: a menu above the toolbar, extra buttons in a stream's pill. */
   #more { display: none; position: absolute; bottom: calc(100% + 6px); right: 0; flex-direction: column; gap: 4px; padding: 8px; background: #0d0f1d; border: 1px solid #2a2e4a; border-radius: 16px; }
   #bar.more #more { display: flex; }
+  #bar { touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; } /* draggable as a whole, see placeBar */
   #bar.top #more { bottom: auto; top: calc(100% + 6px); } /* toolbar dragged to the upper half: the menu opens downwards */
   .pill:not(.more) > .x { display: none !important; }
   body.min #bar > :not(#menuBtn, #barGrip) { display: none; }
@@ -153,7 +154,7 @@
   <ul class="list" id="homeSaved"></ul>
 </section>
 <form id="bar">
-  <span class="grip" id="barGrip" title="Drag to move the toolbar. Double-click to put it back.">::</span>
+  <span class="grip" id="barGrip" title="Drag the toolbar anywhere, by this or by any of its buttons. Double-click here to put it back.">::</span>
   <button type="button" id="menuBtn" aria-label="Show or hide the toolbar">Menu</button>
   <button type="button" id="homeBtn" aria-pressed="false" title="Favorites, layouts and saved canvases (H)">Home</button>
   <select id="plat" aria-label="Platform for bare channel names">
@@ -1193,21 +1194,27 @@ function placeBar() {
   const fit = (c, size, room) => Math.max(4, Math.min(room - size - 4, c * room - size / 2));
   bar.style.cssText = `left:${fit(p[0], bar.offsetWidth, W)}px;top:${fit(p[1], bar.offsetHeight, H)}px;bottom:auto;transform:none`;
 }
+// The whole bar is the handle, buttons included (collapsed, the Menu button is nearly all there is): a press
+// that moves 8px becomes a drag, and the click that would follow it is swallowed. It does not depend on
+// pointer capture: a touch stays with the element it began on, and capture is only a help for the mouse.
 {
-  const grip = $('barGrip');
-  let off; // from the pointer to the bar's centre, so the bar does not jump when grabbed
-  grip.onpointerdown = e => {
-    const b = $('bar').getBoundingClientRect();
-    off = [b.left + b.width / 2 - e.clientX, b.top + b.height / 2 - e.clientY];
-    grip.setPointerCapture(e.pointerId);
+  const bar = $('bar');
+  let drag = null, dragEnd = 0; // drag: where the press began, the offset from pointer to bar centre, and whether it moved
+  bar.onpointerdown = e => {
+    if (e.target.closest('input, select, #more')) return;
+    const b = bar.getBoundingClientRect();
+    drag = { x: e.clientX, y: e.clientY, off: [b.left + b.width / 2 - e.clientX, b.top + b.height / 2 - e.clientY], on: false };
   };
-  grip.onpointermove = e => {
-    if (!grip.hasPointerCapture(e.pointerId)) return;
+  bar.onpointermove = e => {
+    if (!drag || (!drag.on && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 8)) return;
+    if (!drag.on) { drag.on = true; try { bar.setPointerCapture(e.pointerId); } catch {} } // capture keeps a mouse drag alive outside the bar
     const r = $('stage').getBoundingClientRect();
-    store('barPos', `${(e.clientX + off[0] - r.left) / r.width},${(e.clientY + off[1] - r.top) / r.height}`);
+    store('barPos', `${(e.clientX + drag.off[0] - r.left) / r.width},${(e.clientY + drag.off[1] - r.top) / r.height}`);
     placeBar();
   };
-  grip.ondblclick = () => { store('barPos', ''); placeBar(); };
+  bar.onpointerup = bar.onpointercancel = () => { if (drag?.on) dragEnd = Date.now(); drag = null; };
+  bar.addEventListener('click', e => { if (Date.now() - dragEnd < 400) { e.stopPropagation(); e.preventDefault(); } }, true);
+  $('barGrip').ondblclick = () => { store('barPos', ''); placeBar(); };
   const ro = new ResizeObserver(placeBar);
   ro.observe($('stage'));
   ro.observe($('bar'));
