@@ -33,7 +33,7 @@ Domain facts for agents working in this repo. User-facing documentation is in RE
   (`capCtl`, inside its player-size capping); native HLS reloads the playlist with `&max=`, which the
   Worker's `cap()` trims. `capFor(key)` decides.
 - Browser-only persistence: localStorage keys `streams`, `sizes`, `saved`, `favs`, `layouts`, `nochat`, `chatW`,
-  `min`, `clean`, `vols`, `quality`, `bgq`, and for Sync `sync` (the code), `syncT`, `syncDirty`.
+  `min`, `clean`, `vols`, `quality`, `bgq`, `barPos` (the dragged toolbar, `placeBar()`), and for Sync `sync` (the code), `syncT`, `syncDirty`.
 - Sync: `favs`, `saved` and `layouts` travel as one blob to `/api/sync?id=<32 hex>` (KV binding `SYNC`).
   `store()` calls `syncMark()`, which pushes 1.5 s later; `syncPull()` runs on load and when the tab comes
   back. Last write wins, except the first join (`?sync=<code>` or the dialog), which merges.

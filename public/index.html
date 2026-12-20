@@ -94,8 +94,9 @@
   /* "More" keeps the rarely used controls out of the way: a menu above the toolbar, extra buttons in a stream's pill. */
   #more { display: none; position: absolute; bottom: calc(100% + 6px); right: 0; flex-direction: column; gap: 4px; padding: 8px; background: #0d0f1d; border: 1px solid #2a2e4a; border-radius: 16px; }
   #bar.more #more { display: flex; }
+  #bar.top #more { bottom: auto; top: calc(100% + 6px); } /* toolbar dragged to the upper half: the menu opens downwards */
   .pill:not(.more) > .x { display: none !important; }
-  body.min #bar > :not(#menuBtn) { display: none; }
+  body.min #bar > :not(#menuBtn, #barGrip) { display: none; }
   #url { width: 220px; }
   #msg { position: absolute; bottom: 60px; left: 50%; transform: translateX(-50%); color: #f87171; z-index: 3; }
   dialog { background: #0d0f1d; color: inherit; border: 1px solid #2a2e4a; border-radius: 16px; min-width: min(360px, 90vw); max-width: min(600px, 94vw); }
@@ -152,6 +153,7 @@
   <ul class="list" id="homeSaved"></ul>
 </section>
 <form id="bar">
+  <span class="grip" id="barGrip" title="Drag to move the toolbar. Double-click to put it back.">::</span>
   <button type="button" id="menuBtn" aria-label="Show or hide the toolbar">Menu</button>
   <button type="button" id="homeBtn" aria-pressed="false" title="Favorites, layouts and saved canvases (H)">Home</button>
   <select id="plat" aria-label="Platform for bare channel names">
@@ -1182,6 +1184,34 @@ addEventListener('keydown', e => {
 });
 
 addEventListener('resize', render);
+// The toolbar can be dragged anywhere by its grip. The spot is kept as the bar's centre in fractions of the
+// stage, so it survives rotation, resizing and the bar changing width; it is always kept on screen.
+function placeBar() {
+  const bar = $('bar'), p = (store('barPos') || '').split(',').map(Number), W = $('stage').clientWidth, H = $('stage').clientHeight;
+  bar.classList.toggle('top', p[1] < .5);
+  if (p.length !== 2 || p.some(isNaN)) return void (bar.style.cssText = ''); // never moved: the stylesheet centres it at the bottom
+  const fit = (c, size, room) => Math.max(4, Math.min(room - size - 4, c * room - size / 2));
+  bar.style.cssText = `left:${fit(p[0], bar.offsetWidth, W)}px;top:${fit(p[1], bar.offsetHeight, H)}px;bottom:auto;transform:none`;
+}
+{
+  const grip = $('barGrip');
+  let off; // from the pointer to the bar's centre, so the bar does not jump when grabbed
+  grip.onpointerdown = e => {
+    const b = $('bar').getBoundingClientRect();
+    off = [b.left + b.width / 2 - e.clientX, b.top + b.height / 2 - e.clientY];
+    grip.setPointerCapture(e.pointerId);
+  };
+  grip.onpointermove = e => {
+    if (!grip.hasPointerCapture(e.pointerId)) return;
+    const r = $('stage').getBoundingClientRect();
+    store('barPos', `${(e.clientX + off[0] - r.left) / r.width},${(e.clientY + off[1] - r.top) / r.height}`);
+    placeBar();
+  };
+  grip.ondblclick = () => { store('barPos', ''); placeBar(); };
+  const ro = new ResizeObserver(placeBar);
+  ro.observe($('stage'));
+  ro.observe($('bar'));
+}
 addEventListener('hashchange', () => load(location.hash.slice(1)));
 
 if (location.search.startsWith('?test')) {
